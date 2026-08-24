@@ -1,0 +1,5 @@
+PySide6-Essentials>=6.8,<7
+qrcode[pil]>=8,<9
+pytest>=8,<9
+pytest-qt>=4.4,<5
+pyinstaller>=6.11,<7
