@@ -5,7 +5,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from app.database.connection import Database
-from app.models import Cart
+from app.models import (
+    Cart,
+    CartPurpose,
+    CartStatus,
+    Employee,
+    NotificationType,
+    RetrievalStatus,
+    TakenBy,
+)
 
 
 @contextmanager
@@ -57,11 +65,21 @@ class EmployeeRepository:
                 (int(active), employee_id),
             )
 
-    def get(self, employee_id: int) -> sqlite3.Row | None:
+    def get(self, employee_id: int) -> Employee | None:
         with self.database.read_connection() as connection:
-            return connection.execute(
-                "SELECT * FROM employees WHERE id = ?", (employee_id,)
+            row = connection.execute(
+                """
+                SELECT id, name, role, access_level, pin_hash, active, created_at
+                FROM employees
+                WHERE id = ?
+                """,
+                (employee_id,),
             ).fetchone()
+        if row is None:
+            return None
+        values = dict(row)
+        values["active"] = bool(values["active"])
+        return Employee(**values)
 
 
 class CartRepository:
@@ -70,7 +88,15 @@ class CartRepository:
 
     @staticmethod
     def _to_cart(row: sqlite3.Row) -> Cart:
-        return Cart(**dict(row))
+        values = dict(row)
+        values["status"] = CartStatus(values["status"])
+        values["purpose"] = (
+            None if values["purpose"] is None else CartPurpose(values["purpose"])
+        )
+        values["taken_by"] = (
+            None if values["taken_by"] is None else TakenBy(values["taken_by"])
+        )
+        return Cart(**values)
 
     def get_by_number(self, cart_number: str) -> Cart | None:
         with self.database.read_connection() as connection:
@@ -117,7 +143,7 @@ class CartRepository:
     def update_status(
         self,
         cart_id: int,
-        status: str,
+        status: CartStatus,
         *,
         connection: sqlite3.Connection | None = None,
     ) -> None:
@@ -128,7 +154,7 @@ class CartRepository:
                 SET status = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
-                (status, cart_id),
+                (status.value, cart_id),
             )
 
 
@@ -141,16 +167,28 @@ class CartEventRepository:
         cart_id: int,
         action: str,
         employee_id: int | None = None,
+        previous_status: CartStatus | None = None,
+        new_status: CartStatus | None = None,
+        purpose: CartPurpose | None = None,
         *,
         connection: sqlite3.Connection | None = None,
     ) -> int:
         with _write_connection(self.database, connection) as active_connection:
             cursor = active_connection.execute(
                 """
-                INSERT INTO cart_events (cart_id, employee_id, action)
-                VALUES (?, ?, ?)
+                INSERT INTO cart_events (
+                    cart_id, employee_id, action, previous_status, new_status,
+                    purpose
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (cart_id, employee_id, action),
+                (
+                    cart_id,
+                    employee_id,
+                    action,
+                    None if previous_status is None else previous_status.value,
+                    None if new_status is None else new_status.value,
+                    None if purpose is None else purpose.value,
+                ),
             )
             assert cursor.lastrowid is not None
             return cursor.lastrowid
@@ -163,7 +201,7 @@ class RetrievalTaskRepository:
     def create(
         self,
         cart_id: int,
-        status: str,
+        status: RetrievalStatus,
         reason: str | None = None,
         *,
         connection: sqlite3.Connection | None = None,
@@ -174,7 +212,7 @@ class RetrievalTaskRepository:
                 INSERT INTO retrieval_tasks (cart_id, reason, status)
                 VALUES (?, ?, ?)
                 """,
-                (cart_id, reason, status),
+                (cart_id, reason, status.value),
             )
             assert cursor.lastrowid is not None
             return cursor.lastrowid
@@ -187,7 +225,7 @@ class NotificationEventRepository:
     def create(
         self,
         cart_id: int,
-        notification_type: str,
+        notification_type: NotificationType,
         message: str,
         delivery_status: str,
         *,
@@ -200,7 +238,7 @@ class NotificationEventRepository:
                     cart_id, notification_type, message, delivery_status
                 ) VALUES (?, ?, ?, ?)
                 """,
-                (cart_id, notification_type, message, delivery_status),
+                (cart_id, notification_type.value, message, delivery_status),
             )
             assert cursor.lastrowid is not None
             return cursor.lastrowid

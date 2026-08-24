@@ -6,6 +6,8 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from app.models import CartStatus
+
 SEEDED_CART_NUMBERS = tuple(f"Cart {number:02d}" for number in range(1, 9))
 
 
@@ -229,7 +231,7 @@ class Database:
                 )
                 """,
                 [
-                    (cart_number, "available", "Lobby", cart_number)
+                    (cart_number, CartStatus.AVAILABLE.value, "Lobby", cart_number)
                     for cart_number in SEEDED_CART_NUMBERS
                 ],
             )

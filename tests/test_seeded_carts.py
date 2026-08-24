@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from app.database import CartRepository, Database
+from app.models import CartStatus
 
 
 EXPECTED_CARTS = [f"Cart {number:02d}" for number in range(1, 9)]
@@ -21,7 +22,7 @@ def test_exactly_eight_carts_after_any_number_of_initializations(
     carts = CartRepository(database).list_all()
     assert [cart.cart_number for cart in carts] == EXPECTED_CARTS
     assert len(carts) == 8
-    assert all(cart.status == "available" for cart in carts)
+    assert all(cart.status is CartStatus.AVAILABLE for cart in carts)
     assert all(cart.destination == "Lobby" for cart in carts)
 
 

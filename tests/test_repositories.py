@@ -11,6 +11,7 @@ from app.database import (
     NotificationEventRepository,
     RetrievalTaskRepository,
 )
+from app.models import CartStatus, NotificationType, RetrievalStatus
 
 
 def make_database(tmp_path: Path) -> Database:
@@ -50,7 +51,7 @@ def test_repeated_initialization_is_idempotent(tmp_path: Path) -> None:
 
     employee = EmployeeRepository(database).get(employee_id)
     assert employee is not None
-    assert employee["name"] == "Alex"
+    assert employee.name == "Alex"
 
 
 def test_repository_writes_persist_across_connections(tmp_path: Path) -> None:
@@ -60,13 +61,13 @@ def test_repository_writes_persist_across_connections(tmp_path: Path) -> None:
     carts = CartRepository(first_database)
     created = carts.get_by_number("Cart 01")
     assert created is not None
-    carts.update_status(created.id, "in_use")
+    carts.update_status(created.id, CartStatus.IN_USE)
 
     reopened_database = Database(path)
     persisted = CartRepository(reopened_database).get(created.id)
 
     assert persisted is not None
-    assert persisted.status == "in_use"
+    assert persisted.status is CartStatus.IN_USE
 
 
 def test_repository_inserts_related_records(tmp_path: Path) -> None:
@@ -81,10 +82,13 @@ def test_repository_inserts_related_records(tmp_path: Path) -> None:
         cart.id, "assigned", employee_id
     )
     task_id = RetrievalTaskRepository(database).create(
-        cart.id, "pending", "Guest request"
+        cart.id, RetrievalStatus.OPEN, "Guest request"
     )
     notification_id = NotificationEventRepository(database).create(
-        cart.id, "sms", "Your cart is on the way.", "queued"
+        cart.id,
+        NotificationType.CART_RETRIEVAL_REQUEST,
+        "Your cart is on the way.",
+        "queued",
     )
 
     assert event_id > 0
@@ -101,12 +105,12 @@ def test_repository_updates(tmp_path: Path) -> None:
     assert cart is not None
 
     employees.set_active(employee_id, False)
-    carts.update_status(cart.id, "in_use")
+    carts.update_status(cart.id, CartStatus.IN_USE)
 
     employee = employees.get(employee_id)
     updated_cart = carts.get(cart.id)
-    assert employee is not None and employee["active"] == 0
-    assert updated_cart is not None and updated_cart.status == "in_use"
+    assert employee is not None and employee.active is False
+    assert updated_cart is not None and updated_cart.status is CartStatus.IN_USE
 
 
 def test_transaction_rolls_back_all_repository_writes(tmp_path: Path) -> None:
@@ -123,7 +127,9 @@ def test_transaction_rolls_back_all_repository_writes(tmp_path: Path) -> None:
                 "pin-hash",
                 connection=connection,
             )
-            carts.update_status(cart_id=1, status="in_use", connection=connection)
+            carts.update_status(
+                cart_id=1, status=CartStatus.IN_USE, connection=connection
+            )
             raise RuntimeError("cancel operation")
 
     with database.read_connection() as connection:
@@ -135,7 +141,7 @@ def test_transaction_rolls_back_all_repository_writes(tmp_path: Path) -> None:
     assert employee_count == 0
     assert cart_count == 8
     cart = carts.get(1)
-    assert cart is not None and cart.status == "available"
+    assert cart is not None and cart.status is CartStatus.AVAILABLE
 
 
 def test_repository_foreign_keys_are_enforced(tmp_path: Path) -> None:
