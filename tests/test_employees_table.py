@@ -46,6 +46,8 @@ def test_employees_table_has_required_fields(tmp_path: Path) -> None:
     assert fields == {
         "id",
         "name",
+        "first_name",
+        "last_name",
         "role",
         "access_level",
         "pin_hash",

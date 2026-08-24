@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from app.models import CartStatus
+from app.models import CartStatus, DEFAULT_SETTINGS
 
 SEEDED_CART_NUMBERS = tuple(f"Cart {number:02d}" for number in range(1, 9))
 
@@ -68,6 +68,8 @@ class Database:
                 CREATE TABLE IF NOT EXISTS employees (
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,
+                    first_name TEXT NOT NULL DEFAULT '',
+                    last_name TEXT NOT NULL DEFAULT '',
                     role TEXT NOT NULL CHECK (
                         role IN (
                             'front_desk',
@@ -147,6 +149,45 @@ class Database:
                     responded_at TEXT,
                     FOREIGN KEY (cart_id) REFERENCES carts(id)
                 );
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    hotel_name TEXT NOT NULL,
+                    bell_desk_name TEXT NOT NULL,
+                    default_destination TEXT NOT NULL,
+                    timezone TEXT NOT NULL,
+                    default_cart_status TEXT NOT NULL,
+                    default_cart_destination TEXT NOT NULL,
+                    room_number_pattern TEXT NOT NULL,
+                    preserve_cart_selection INTEGER NOT NULL CHECK (preserve_cart_selection IN (0, 1)),
+                    qr_error_correction TEXT NOT NULL CHECK (qr_error_correction IN ('L', 'M', 'Q', 'H')),
+                    label_width_mm REAL NOT NULL CHECK (label_width_mm > 0),
+                    label_height_mm REAL NOT NULL CHECK (label_height_mm > 0),
+                    include_cart_number INTEGER NOT NULL CHECK (include_cart_number IN (0, 1)),
+                    automatic_backup_enabled INTEGER NOT NULL CHECK (automatic_backup_enabled IN (0, 1)),
+                    backup_interval_hours INTEGER NOT NULL CHECK (backup_interval_hours BETWEEN 1 AND 168),
+                    backup_retention_count INTEGER NOT NULL CHECK (backup_retention_count BETWEEN 1 AND 100),
+                    notification_interval_minutes INTEGER NOT NULL DEFAULT 15 CHECK (
+                        notification_interval_minutes IN (5, 10, 15, 20, 30, 40)
+                    ),
+                    theme TEXT NOT NULL CHECK (theme IN ('system', 'light', 'dark')),
+                    table_density TEXT NOT NULL CHECK (table_density IN ('comfortable', 'compact')),
+                    large_text INTEGER NOT NULL CHECK (large_text IN (0, 1)),
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS cart_notification_queue (
+                    cart_id INTEGER PRIMARY KEY,
+                    queued_at TEXT NOT NULL,
+                    due_at TEXT NOT NULL,
+                    interval_minutes INTEGER NOT NULL CHECK (
+                        interval_minutes IN (5, 10, 15, 20, 30, 40)
+                    ),
+                    FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS cart_notification_queue_due_idx
+                    ON cart_notification_queue(due_at);
 
                 CREATE INDEX IF NOT EXISTS cart_events_cart_id_idx
                     ON cart_events(cart_id);
@@ -234,4 +275,71 @@ class Database:
                     (cart_number, CartStatus.AVAILABLE.value, "Lobby", cart_number)
                     for cart_number in SEEDED_CART_NUMBERS
                 ],
+            )
+
+            employee_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM pragma_table_info(?)", ("employees",)
+                ).fetchall()
+            }
+            if "first_name" not in employee_columns:
+                connection.execute(
+                    "ALTER TABLE employees ADD COLUMN first_name TEXT NOT NULL DEFAULT ''"
+                )
+            if "last_name" not in employee_columns:
+                connection.execute(
+                    "ALTER TABLE employees ADD COLUMN last_name TEXT NOT NULL DEFAULT ''"
+                )
+            legacy_employees = connection.execute(
+                "SELECT id, name FROM employees WHERE first_name = ?", ("",)
+            ).fetchall()
+            for employee in legacy_employees:
+                first_name, separator, last_name = employee["name"].strip().partition(" ")
+                connection.execute(
+                    "UPDATE employees SET first_name = ?, last_name = ? WHERE id = ?",
+                    (first_name, last_name if separator else "", employee["id"]),
+                )
+
+            settings_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM pragma_table_info(?)", ("app_settings",)
+                ).fetchall()
+            }
+            if "notification_interval_minutes" not in settings_columns:
+                connection.execute(
+                    """
+                    ALTER TABLE app_settings
+                    ADD COLUMN notification_interval_minutes INTEGER NOT NULL DEFAULT 15
+                    CHECK (notification_interval_minutes IN (5, 10, 15, 20, 30, 40))
+                    """
+                )
+
+            settings = DEFAULT_SETTINGS
+            connection.execute(
+                """
+                INSERT INTO app_settings (
+                    id, hotel_name, bell_desk_name, default_destination, timezone,
+                    default_cart_status, default_cart_destination, room_number_pattern,
+                    preserve_cart_selection, qr_error_correction, label_width_mm,
+                    label_height_mm, include_cart_number, automatic_backup_enabled,
+                    backup_interval_hours, backup_retention_count, theme, table_density,
+                    large_text, notification_interval_minutes
+                )
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                WHERE NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ?)
+                """,
+                (
+                    1, settings.hotel_name, settings.bell_desk_name,
+                    settings.default_destination, settings.timezone,
+                    settings.default_cart_status.value, settings.default_cart_destination,
+                    settings.room_number_pattern, int(settings.preserve_cart_selection),
+                    settings.qr_error_correction.value, settings.label_width_mm,
+                    settings.label_height_mm, int(settings.include_cart_number),
+                    int(settings.automatic_backup_enabled), settings.backup_interval_hours,
+                    settings.backup_retention_count, settings.theme.value,
+                    settings.table_density.value, int(settings.large_text),
+                    settings.notification_interval_minutes, 1,
+                ),
             )

@@ -5,7 +5,7 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from app.database import Database
-from app.services import CartService
+from app.services import CartService, SettingsService
 from app.ui import MainWindow
 
 
@@ -16,7 +16,7 @@ def main() -> int:
 
     database = Database.default()
     database.initialize()
-    window = MainWindow(CartService(database))
+    window = MainWindow(CartService(database), SettingsService(database))
     window.show()
     return app.exec()
 

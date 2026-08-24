@@ -5,6 +5,34 @@
 - Desktop deliverable: `BellTrack.exe`
 - Mobile client: standards-based phone browser opened by the default QR scanner
 
+## Settings interface
+
+`SettingsDialog` is a modal, categorized PySide6 interface. Widgets collect
+typed values only; `SettingsService` owns validation and manager authorization,
+while `SettingsRepository` owns every SQLite statement. A single explicit
+`app_settings` row supplies idempotent global defaults and rejects unknown
+settings by schema design.
+
+Implemented categories are General, QR Labels, Cart Operations, Backup and
+Database preferences, Appearance, Employees, and read-only Diagnostics. The
+Employees page requires first name, last name, permission, position, active
+state, and a confirmed 4-to-8 digit PIN; SQLite generates its permanent ID and
+creation date. Only a salted PBKDF2 PIN hash is persisted. The first employee
+must be an active manager, after which an active manager authorizes new employees. Deferred pages
+are visible but non-operational for Mobile Access, Printing, and Notifications.
+Destructive restore, cart deletion, QR-token replacement,
+mobile-service actions, and external notification credentials remain deferred.
+
+### Internal retrieval queue
+
+The Notifications setting selects 5, 10, 15, 20, 30, or 40 minutes. A durable
+`cart_notification_queue` row is created only when a cart enters `assigned`.
+The internal worker checks every five seconds and atomically changes expired
+carts to `retrieval_needed`, writes a cart audit event, and removes the queue
+row. The overview highlights retrieval-needed rows in yellow. Queue insertion
+and processing are idempotent, status changes cancel stale entries, and an
+interval-setting change reschedules pending entries from `queued_at`.
+
 ## 1. Product definition
 
 BellTrack is a self-contained, local-first luggage-cart tracking and retrieval
@@ -300,6 +328,24 @@ The form supports:
 Saving calls the same cart-update service used by mobile routes. Cancelling the
 dialog performs no write. Repository or audit failure rolls back the complete
 operation.
+
+### Implemented desktop behavior
+
+- The main overview has **Update** and **Status** buttons.
+- **Update** is enabled only when exactly one cart row is selected.
+- The modal form loads the selected cart's current values.
+- Enum-backed combo boxes display readable labels while preserving enum values.
+- The form requires an active employee in the **Updated by** field.
+- Active staff and managers may update operational fields.
+- Guest contact fields are included.
+- Room numbers accept 1-10 letters, numbers, or hyphens.
+- Save updates the cart and inserts its audit event atomically.
+- Cancel and failed saves do not partially modify the database.
+- **Status** refreshes all carts, preserves selection, and reports refresh time.
+
+The state-transition matrix remains deliberately unimplemented pending approval;
+BellTrack accepts transitions between supported `CartStatus` values but rejects
+uncontrolled non-enum status input.
 
 ## 9. State-transition policy
 

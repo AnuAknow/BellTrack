@@ -32,3 +32,7 @@ class EmployeeLimitReached(BellTrackError):
 
 class RetrievalConflict(BellTrackError):
     pass
+
+
+class InvalidSettings(BellTrackError):
+    pass
